@@ -1,122 +1,223 @@
+import 'dart:io';
+
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:overlay_support/overlay_support.dart';
+import 'package:responsive_framework/responsive_framework.dart';
+import 'package:rxdart/rxdart.dart';
 
-void main() {
-  runApp(const MyApp());
+import 'bloc/battery_bloc/_battery_bloc.dart';
+import 'bloc/common/_common.dart';
+import 'bloc/location/location_cubit.dart';
+import 'bloc/location/location_repo.dart';
+import 'bloc/login_bloc/login_bloc.dart';
+import 'bloc/post_bloc/post_bloc.dart';
+import 'data/database/app_database.dart';
+import 'data/database/app_database_instance.dart';
+import 'data/model/_model.dart';
+import 'utilities/_utils.dart';
+import 'views/splash/splash_screen_view.dart';
+import 'views/widgets/_widget.dart';
+
+final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
+    FlutterLocalNotificationsPlugin();
+final BehaviorSubject<PushNotification> didReceiveLocalNotificationSubject =
+    BehaviorSubject<PushNotification>();
+final BehaviorSubject<String> selectNotificationSubject =
+    BehaviorSubject<String>();
+NotificationAppLaunchDetails? notificationAppLaunchDetails;
+late AppDatabase appDatabase;
+const MethodChannel _kioskChannel = MethodChannel('com.survey.g8/kiosk');
+final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+
+Future _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  printDebug('Handling a background message: ${message.messageId}');
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
-
-  // This widget is the root of your application.
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
-      ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
-    );
-  }
-}
-
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
-
-  @override
-  State<MyHomePage> createState() => _MyHomePageState();
-}
-
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
-
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
+/// Kiosk Mode
+Future<void> _applyKioskConfig() async {
+  if (!Platform.isAndroid) return;
+  try {
+    await _kioskChannel.invokeMethod<bool>('setKioskEnabled', <String, dynamic>{
+      'enabled': isKioskEnabled,
     });
+  } on MissingPluginException {
+    // Widget tests and non-Android environments may not register this channel.
+  } on PlatformException catch (e) {
+    printDebug('Failed to apply kiosk config: ${e.message}', title: 'Kiosk');
   }
+}
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  // Disable HTTP fetching for Google Fonts to prevent SocketException offline
+  GoogleFonts.config.allowRuntimeFetching = false;
+
+  await SystemChrome.setPreferredOrientations([
+    DeviceOrientation.portraitUp,
+  ]);
+
+  // await _applyKioskConfig();
+
+  appDatabase = await AppDatabaseProvider.getInstance();
+
+  printDebug(
+    '✅ Local database initialized at: ${appDatabase.database.database.path}',
+  );
+
+  runApp(OverlaySupport.global(child: MyApp(appDatabase)));
+}
+
+/// ----------------------------------------------------------------------------
+class MyApp extends StatefulWidget {
+  const MyApp(this.database, {super.key});
+
+  final AppDatabase database;
+
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> {
+  bool _isBatteryDialogShown = false;
 
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
-    return Scaffold(
-      appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
-      ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
-          children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
+    return ScreenUtilInit(
+      designSize: const Size(360, 690),
+      minTextAdapt: true,
+      splitScreenMode: true,
+      builder: (_, child) {
+        return MultiBlocProvider(
+          providers: [
+            RepositoryProvider<AppDatabase>.value(value: widget.database),
+            RepositoryProvider<PhLocationRepo>(
+              create: (_) => PhLocationRepo(widget.database),
             ),
+            BlocProvider<BatteryBloc>(
+              create: (context) => BatteryBloc()..add(StartMonitoring()),
+            ),
+            BlocProvider<LoadingCubit>(create: (_) => LoadingCubit()),
+            BlocProvider<NavDrawerCubit>(create: (_) => NavDrawerCubit()),
+            BlocProvider<RegionListCubit>(
+                create: (context) =>
+                    RegionListCubit(context.read<PhLocationRepo>())),
+            BlocProvider<ProvinceListCubit>(
+                create: (context) =>
+                    ProvinceListCubit(context.read<PhLocationRepo>())),
+            BlocProvider<CityListCubit>(
+                create: (context) =>
+                    CityListCubit(context.read<PhLocationRepo>())),
+            BlocProvider<BarangayListCubit>(
+                create: (context) =>
+                    BarangayListCubit(context.read<PhLocationRepo>())),
+            BlocProvider<LoadVerifCubit>(create: (_) => LoadVerifCubit()),
+            BlocProvider<UserProfileNameCubit>(
+                create: (_) => UserProfileNameCubit()),
+            BlocProvider<LoginBloc>(create: (_) => LoginBloc()),
+            BlocProvider<PostBloc>(create: (_) => PostBloc()),
+            BlocProvider<UserCredentialCubit>(create: (_) => UserCredentialCubit()),
           ],
-        ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
-      ),
+          child: MaterialApp(
+            navigatorKey: navigatorKey,
+            builder: (context, child) {
+              return BlocListener<BatteryBloc, BatteryState>(
+                listener: (context, state) {
+                  if (state is BatteryLevelChanged) {
+                    final dialogContext = navigatorKey.currentContext;
+
+                    if (state.level <= 20 && !_isBatteryDialogShown) {
+                      _isBatteryDialogShown = true;
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (dialogContext != null) {
+                          showDialog(
+                            context: dialogContext,
+                            barrierDismissible: false,
+                            builder: (_) => AlertDialog(
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12)),
+                              title: const Text('⚠️ Low Battery'),
+                              content: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.battery_alert,
+                                      color: Colors.red, size: 50),
+                                  const SizedBox(height: 10),
+                                  Text('Battery is at ${state.level}%'),
+                                  const SizedBox(height: 5),
+                                  const Text(
+                                      'Please charge the device immediately.'),
+                                ],
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () {
+                                    Navigator.pop(dialogContext);
+                                  },
+                                  child: const Text('OK'),
+                                ),
+                              ],
+                            ),
+                          ).then((_) {
+                            _isBatteryDialogShown = false;
+                          });
+                        }
+                      });
+                    } else if (state.level > 20 && _isBatteryDialogShown) {
+                      if (dialogContext != null) {
+                        Navigator.of(dialogContext, rootNavigator: true).pop();
+                      }
+                      _isBatteryDialogShown = false;
+                    }
+                  }
+                },
+                child: ResponsiveBreakpoints.builder(
+                  child: Stack(children: [child!, const LoadingWidget()]),
+                  breakpoints: const [
+                    Breakpoint(start: 0, end: 450, name: MOBILE),
+                    Breakpoint(start: 451, end: 800, name: TABLET),
+                    Breakpoint(start: 801, end: 1920, name: DESKTOP),
+                    Breakpoint(
+                        start: 1921, end: double.infinity, name: '4K'),
+                  ],
+                ),
+              );
+            },
+            title: appName,
+            theme: ThemeData(
+              textTheme: GoogleFonts.plusJakartaSansTextTheme(),
+              scaffoldBackgroundColor: premiumSurface,
+              appBarTheme: AppBarTheme(
+                backgroundColor: Colors.transparent,
+                elevation: 0,
+                surfaceTintColor: Colors.transparent,
+                titleTextStyle: GoogleFonts.plusJakartaSans(
+                  color: premiumTextPrimary,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 18,
+                ),
+              ),
+              radioTheme: RadioThemeData(
+                fillColor: WidgetStateProperty.all(primaryColor),
+              ),
+              colorScheme: ColorScheme.fromSeed(
+                seedColor: premiumBlue,
+                brightness: Brightness.light,
+              ),
+              useMaterial3: true,
+            ),
+            debugShowCheckedModeBanner: false,
+            home: const SplashScreenView(),
+          ),
+        );
+      },
     );
   }
 }

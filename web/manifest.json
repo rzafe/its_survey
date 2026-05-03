@@ -1,11 +1,11 @@
 {
-    "name": "mine_survey",
-    "short_name": "mine_survey",
+    "name": "survey_project",
+    "short_name": "survey_project",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "Survey Project",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
